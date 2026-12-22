@@ -24,7 +24,7 @@ async def save_paper(data: dict, full_text: str = "") -> str:
         RETURN p.id
     """, id=paper_id, title=data.get("title", "Unknown"),
         year=data.get("year"), abstract=data.get("abstract", ""),
-        full_text=full_text[:5000])
+        full_text=full_text)
 
     # Authors
     for author_name in (data.get("authors") or []):

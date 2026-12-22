@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: "/authors", label: "Author DNA", icon: Users },
   { to: "/analysis", label: "Analysis", icon: ShieldCheck },
   { to: "/hypothesis", label: "Hypothesis Engine", icon: Sparkles },
+  { to: "/reading-path", label: "Reading Path", icon: Sparkles },
 ]
 
 export default function Layout({ children }: { children: React.ReactNode }) {
