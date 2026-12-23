@@ -1,13 +1,20 @@
 
+/// <reference types="vite/client" />
 import axios from "axios"
 
 // ============================================================
 // AXIOS CONFIGURATION
 // ============================================================
 
+export const cloudMode = Boolean(import.meta.env.VITE_API_BASE_URL)
 const api = axios.create({
-  baseURL: "/api",
+  baseURL: import.meta.env.VITE_API_BASE_URL || "/api",
 })
+
+export async function authenticate(accessCode: string) {
+  await api.get("/auth/check", { headers: { Authorization: `Bearer ${accessCode}` } })
+  api.defaults.headers.common.Authorization = `Bearer ${accessCode}`
+}
 
 
 // ============================================================
