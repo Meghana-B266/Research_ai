@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     # Cloud deployment (local settings still work by default)
     LLM_PROVIDER: str = "ollama"
     GROQ_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
     APP_ACCESS_TOKEN: str = ""
     FRONTEND_ORIGIN: str = ""
     DEPLOYMENT_MODE: str = "local"

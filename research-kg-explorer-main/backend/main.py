@@ -78,8 +78,9 @@ async def lifespan(app: FastAPI):
         if settings.DEPLOYMENT_MODE == "cloud":
             if len(settings.APP_ACCESS_TOKEN) < 24 or not settings.FRONTEND_ORIGIN.startswith("https://"):
                 raise RuntimeError("Cloud deployment requires a strong APP_ACCESS_TOKEN and HTTPS FRONTEND_ORIGIN")
-            if settings.LLM_PROVIDER != "groq" or not settings.GROQ_API_KEY:
-                raise RuntimeError("Cloud deployment requires Groq credentials")
+            provider_keys = {"groq": settings.GROQ_API_KEY, "gemini": settings.GEMINI_API_KEY}
+            if not provider_keys.get(settings.LLM_PROVIDER):
+                raise RuntimeError("Cloud deployment requires credentials for the selected hosted LLM provider")
             if not settings.NEO4J_URI.startswith("neo4j+s://"):
                 raise RuntimeError("Cloud deployment requires an encrypted Neo4j Aura connection")
 
@@ -383,3 +384,4 @@ async def health_check():
 
         }
     }
+
