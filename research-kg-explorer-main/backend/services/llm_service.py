@@ -30,78 +30,61 @@ TIMEOUT = httpx.Timeout(180.0)
 
 # ─── Core helpers ────────────────────────────────────────────────────────────
 
-async def chat(system: str, user: str) -> str:
-    """Plain text completion via Ollama."""
-    try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+async def _completion(system: str, user: str, json_mode: bool) -> str:
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    temperature = 0.2 if json_mode else 0.4
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        if settings.LLM_PROVIDER == "groq":
+            if not settings.GROQ_API_KEY:
+                raise RuntimeError("GROQ_API_KEY is missing")
+            payload = {"model": MODEL, "messages": messages, "temperature": temperature}
+            if json_mode:
+                payload["response_format"] = {"type": "json_object"}
             resp = await client.post(
-                f"{OLLAMA_URL}/api/chat",
-                json={
-                    "model": MODEL,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                    "stream": False,
-                    "options": {"temperature": 0.4},
-                },
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
+                json=payload,
             )
             resp.raise_for_status()
-            data = resp.json()
-            return data.get("message", {}).get("content", "") or ""
-    except httpx.ConnectError:
-        print("⚠️ Could not reach Ollama at", OLLAMA_URL, "— is `ollama serve` / the Ollama app running?")
-        return "Sorry, I couldn't generate an explanation right now — the local LLM (Ollama) isn't reachable."
-    except Exception as e:
-        print(f"⚠️ Ollama chat error: {e}")
+            return resp.json()["choices"][0]["message"]["content"] or ""
+        if settings.LLM_PROVIDER != "ollama":
+            raise RuntimeError("Unknown LLM provider")
+        payload = {"model": MODEL, "messages": messages, "stream": False,
+                   "options": {"temperature": temperature}}
+        if json_mode:
+            payload["format"] = "json"
+        resp = await client.post(f"{OLLAMA_URL}/api/chat", json=payload)
+        resp.raise_for_status()
+        return resp.json().get("message", {}).get("content", "") or ""
+
+
+async def chat(system: str, user: str) -> str:
+    try:
+        return await _completion(system, user, False)
+    except Exception as exc:
+        # Never print provider secrets or paper contents.
+        print("LLM completion failed:", type(exc).__name__)
+        if settings.DEPLOYMENT_MODE == "cloud":
+            raise RuntimeError("Hosted AI request failed. Check the model, API key and usage limits.") from None
         return "Sorry, I couldn't generate an explanation right now."
 
 
 def _extract_json(text: str) -> str:
-    """Strip markdown code fences if the model wraps JSON in ```json ... ```"""
     text = text.strip()
     fence_match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
-    if fence_match:
-        return fence_match.group(1).strip()
-    return text
+    return fence_match.group(1).strip() if fence_match else text
 
 
 async def chat_json(system: str, user: str, fallback: dict | list | None = None):
-    """
-    JSON-mode completion. `fallback` is returned (instead of a generic,
-    possibly-wrong-shaped default) if the call or the parse fails.
-
-    Ollama's `"format": "json"` option forces syntactically valid JSON output
-    from the model (works with llama3.2, mistral, qwen2.5, and most current
-    models), so this doesn't need markdown-fence-stripping tricks — but we
-    keep `_extract_json` as a safety net for older/smaller models.
-    """
     if fallback is None:
         fallback = {}
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            resp = await client.post(
-                f"{OLLAMA_URL}/api/chat",
-                json={
-                    "model": MODEL,
-                    "messages": [
-                        {"role": "system", "content": system + "\n\nRespond with ONLY valid JSON. No prose, no markdown fences."},
-                        {"role": "user", "content": user},
-                    ],
-                    "format": "json",
-                    "stream": False,
-                    "options": {"temperature": 0.2},
-                },
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            text = data.get("message", {}).get("content", "{}") or "{}"
-            return json.loads(_extract_json(text))
-    except httpx.ConnectError:
-        print("⚠️ Could not reach Ollama at", OLLAMA_URL, "— is `ollama serve` / the Ollama app running?")
-        return fallback
-    except Exception as e:
-        print(f"⚠️ Ollama JSON error: {e}")
+        result = await _completion(system + "\n\nRespond with ONLY valid JSON. No prose, no markdown fences.", user, True)
+        return json.loads(_extract_json(result))
+    except Exception as exc:
+        print("LLM JSON request failed:", type(exc).__name__)
+        if settings.DEPLOYMENT_MODE == "cloud":
+            raise RuntimeError("Hosted AI analysis failed. Check the model, API key and usage limits.") from None
         return fallback
 
 
