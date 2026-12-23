@@ -14,10 +14,12 @@ Features:
 """
 
 import logging
+import secrets
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -72,6 +74,14 @@ async def lifespan(app: FastAPI):
     )
 
     try:
+
+        if settings.DEPLOYMENT_MODE == "cloud":
+            if len(settings.APP_ACCESS_TOKEN) < 24 or not settings.FRONTEND_ORIGIN.startswith("https://"):
+                raise RuntimeError("Cloud deployment requires a strong APP_ACCESS_TOKEN and HTTPS FRONTEND_ORIGIN")
+            if settings.LLM_PROVIDER != "groq" or not settings.GROQ_API_KEY:
+                raise RuntimeError("Cloud deployment requires Groq credentials")
+            if not settings.NEO4J_URI.startswith("neo4j+s://"):
+                raise RuntimeError("Cloud deployment requires an encrypted Neo4j Aura connection")
 
         # Connect to Neo4j.
         await neo4j_client.connect()
@@ -155,6 +165,23 @@ app = FastAPI(
 # CORS CONFIGURATION
 # ============================================================
 
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    if request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        token = settings.APP_ACCESS_TOKEN
+        if settings.DEPLOYMENT_MODE == "cloud" or token:
+            expected = ("Bearer " + token).encode("utf-8")
+            supplied = request.headers.get("Authorization", "").encode("utf-8")
+            if not token or not secrets.compare_digest(supplied, expected):
+                return JSONResponse(status_code=401, content={"detail": "Access code required or invalid"})
+    return await call_next(request)
+
+
+@app.get("/api/auth/check")
+async def auth_check():
+    return {"status": "ok"}
+
+
 app.add_middleware(
 
     CORSMiddleware,
@@ -168,10 +195,11 @@ app.add_middleware(
         "http://localhost:5173",
 
         "http://127.0.0.1:5173",
+        *([settings.FRONTEND_ORIGIN.rstrip("/")] if settings.FRONTEND_ORIGIN else []),
 
     ],
 
-    allow_credentials=True,
+    allow_credentials=False,
 
     allow_methods=["*"],
 
