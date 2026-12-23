@@ -1,5 +1,5 @@
 """
-LLM Service — Ollama wrapper for all AI-powered features.
+LLM Service — Local Ollama and hosted Groq/Gemini wrapper.
 
 Uses your local Ollama server (free, no API key, runs on your own machine).
 Install: https://ollama.com/download
@@ -47,6 +47,32 @@ async def _completion(system: str, user: str, json_mode: bool) -> str:
             )
             resp.raise_for_status()
             return resp.json()["choices"][0]["message"]["content"] or ""
+        if settings.LLM_PROVIDER == "gemini":
+            if not settings.GEMINI_API_KEY:
+                raise RuntimeError("GEMINI_API_KEY is missing")
+            generation_config = {"temperature": temperature}
+            if json_mode:
+                generation_config["responseMimeType"] = "application/json"
+            payload = {
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": user}]}],
+                "generationConfig": generation_config,
+            }
+            model = MODEL.removeprefix("models/")
+            resp = await client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                json=payload,
+            )
+            resp.raise_for_status()
+            candidates = resp.json().get("candidates", [])
+            if not candidates:
+                raise RuntimeError("Gemini returned no candidates")
+            parts = candidates[0].get("content", {}).get("parts", [])
+            answer = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+            if not answer.strip():
+                raise RuntimeError("Gemini returned no text")
+            return answer
         if settings.LLM_PROVIDER != "ollama":
             raise RuntimeError("Unknown LLM provider")
         payload = {"model": MODEL, "messages": messages, "stream": False,
